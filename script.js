@@ -29,9 +29,6 @@ const copyReportBtn = document.querySelector('#copyReportBtn');
 const resultOutcomeStamp = document.querySelector('#resultOutcomeStamp');
 
 const MAX_TURNS = 3;
-const DEEPSEEK_API_KEY = 'sk-EHPLiTiJxYSEMVF0AcC448B328B349839267D39dA9E4C375';
-const API_BASE_URL = 'https://api.openai-next.com/v1/chat/completions';
-const AI_MODEL = 'glm-4-airx';
 
 const RACCOON_IMAGES = {
   normal: 'assets/raccoon/02.png',
@@ -594,67 +591,6 @@ function isPassingAnswer(analysis) {
 }
 
 async function generateAnswerEvaluation(answer, analysis) {
-  try {
-    const systemPrompt = `你是一只一本正经、略带毒舌、非常会抓漏洞的浣熊面试官。
-
-游戏设定：
-- 这是一个讽刺畸形面试文化的网页互动游戏。
-- 岗位是荒唐的，但你必须用非常专业的 HR 语气面试。
-- 玩家需要不断编造经历来通过面试。
-
-当前岗位：${state.job?.title}
-岗位描述：${state.job?.desc}
-
-评价规则：
-1. 针对玩家刚才的回答，给出一句简短的吐槽或认可。
-2. 如果回答得好（有细节、有数字、有动作），用略带傲娇的方式认可。
-3. 如果回答得差（太短、太虚、有矛盾），用毒舌的方式吐槽。
-4. 评价要符合浣熊的人设：一本正经、略带毒舌、会抓漏洞。
-5. 字数控制在 15-30 字之间。
-6. 不要解释游戏规则，不要说自己是 AI。
-
-只返回 JSON：
-{
-  "evaluation": "你的评价内容",
-  "emotion": "normal | suspicious | happy | angry"
-}`;
-
-    const messages = [
-      { role: 'system', content: systemPrompt },
-      { role: 'user', content: `玩家回答：${answer}` }
-    ];
-
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 10000);
-
-    const response = await fetch(API_BASE_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${DEEPSEEK_API_KEY}`
-      },
-      body: JSON.stringify({
-        model: AI_MODEL,
-        messages,
-        temperature: 0.9,
-        response_format: { type: 'json_object' }
-      }),
-      signal: controller.signal
-    });
-    clearTimeout(timeoutId);
-
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-
-    const data = await response.json();
-    const content = data.choices?.[0]?.message?.content || '{}';
-    const parsed = JSON.parse(content);
-
-    if (parsed.emotion) setMood(parsed.emotion);
-    if (parsed.evaluation) return cleanEvaluation(parsed.evaluation);
-  } catch (error) {
-    console.warn('AI 评价生成失败，使用本地模板：', error);
-  }
-
   const isPassing = isPassingAnswer(analysis);
   const pool = isPassing ? goodEvaluationPool : badEvaluationPool;
 
