@@ -594,6 +594,35 @@ async function generateAnswerEvaluation(answer, analysis) {
   const isPassing = isPassingAnswer(analysis);
   const pool = isPassing ? goodEvaluationPool : badEvaluationPool;
 
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 12000);
+
+  try {
+    const response = await fetch('/api/interview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: controller.signal,
+      body: JSON.stringify({
+        answer,
+        question: getFixedQuestion(),
+        job: state.job ? { title: state.job.title, desc: state.job.desc } : null,
+        turn: state.turn
+      })
+    });
+
+    if (response.ok) {
+      const data = await response.json();
+      if (typeof data.evaluation === 'string' && data.evaluation.trim()) {
+        setMood(['normal', 'suspicious', 'happy', 'angry'].includes(data.emotion) ? data.emotion : 'normal');
+        return cleanEvaluation(data.evaluation.trim().slice(0, 100));
+      }
+    }
+  } catch (error) {
+    console.warn('AI evaluation unavailable; using local fallback.');
+  } finally {
+    clearTimeout(timeoutId);
+  }
+
   if (isPassing) {
     setMood(pickRandom(['happy', 'normal']));
   } else {

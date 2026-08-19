@@ -1,64 +1,74 @@
-import OpenAI from 'openai';
+const SILICONFLOW_BASE_URL = 'https://api.siliconflow.cn/v1';
+const DEFAULT_MODEL = 'Pro/zai-org/GLM-4.7';
+const ALLOWED_EMOTIONS = new Set(['normal', 'suspicious', 'happy', 'angry']);
 
-const client = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY
-});
+function extractJson(content) {
+  const normalized = String(content || '')
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
+
+  const start = normalized.indexOf('{');
+  const end = normalized.lastIndexOf('}');
+  if (start === -1 || end === -1) throw new Error('Model did not return JSON');
+  return JSON.parse(normalized.slice(start, end + 1));
+}
 
 export default async function handler(req, res) {
   if (req.method !== 'POST') {
+    res.setHeader('Allow', 'POST');
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
+  if (!process.env.AI_API_KEY) {
+    return res.status(503).json({ error: 'AI service is not configured' });
+  }
+
+  const { answer, question, job, turn } = req.body || {};
+  if (typeof answer !== 'string' || !answer.trim()) {
+    return res.status(400).json({ error: 'Answer is required' });
+  }
+
+  const systemPrompt = `你是一只一本正经、略带毒舌但不侮辱人的浣熊面试官。
+请评价候选人刚刚的回答。评价必须结合具体回答，不超过45个中文字符，幽默、简短、有职业面试感。
+只返回一个 JSON 对象，不要使用 Markdown：
+{"evaluation":"一句中文评价","emotion":"normal|suspicious|happy|angry"}`;
+
   try {
-    const { mode, profile, job, turn, history } = req.body;
-
-    if (!process.env.OPENAI_API_KEY) {
-      return res.status(500).json({ error: 'Missing OPENAI_API_KEY' });
-    }
-
-    const systemPrompt = `
-你是一只一本正经、略带毒舌、非常会抓漏洞的浣熊面试官。
-
-游戏设定：
-- 这是一个讽刺畸形面试文化的网页互动游戏。
-- 岗位是荒唐的，但你必须用非常专业的 HR 语气面试。
-- 玩家需要不断编造经历来通过面试。
-
-当前岗位：${job?.title}
-岗位描述：${job?.desc}
-
-规则：
-1. 一次只问一个问题。
-2. 每个问题不超过 35 个中文字。
-3. 必须根据玩家上一轮回答继续追问。
-4. 如果发现模糊、夸张、矛盾，要直接指出并追问。
-5. 语气要幽默，但不要太长。
-6. 不要解释游戏规则。
-7. 不要说自己是 AI。
-8. 这是固定岗位问题后的短反馈/追问。第 ${turn + 1} 轮内容要短、简单、荒唐、能追问漏洞。
-
-只返回 JSON：
-{
-  "question": "你的下一句面试问题",
-  "emotion": "normal | suspicious | happy | angry"
-}
-`;
-
-    const completion = await client.chat.completions.create({
-      model: 'gpt-4.1-mini',
-      temperature: 0.9,
-      response_format: { type: 'json_object' },
-      messages: [
-        { role: 'system', content: systemPrompt },
-        ...(history || []).slice(-10)
-      ]
+    const baseURL = (process.env.AI_BASE_URL || SILICONFLOW_BASE_URL).replace(/\/+$/, '');
+    const response = await fetch(`${baseURL}/chat/completions`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${process.env.AI_API_KEY}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        model: process.env.AI_MODEL || DEFAULT_MODEL,
+        temperature: 0.8,
+        max_tokens: 120,
+        messages: [
+          { role: 'system', content: systemPrompt },
+          {
+            role: 'user',
+            content: `岗位：${job?.title || '未知岗位'}\n第${Number(turn || 0) + 1}题：${question || '未提供'}\n候选人回答：${answer.trim().slice(0, 1200)}`
+          }
+        ]
+      })
     });
 
-    const content = completion.choices[0]?.message?.content || '{}';
-    const data = JSON.parse(content);
-    return res.status(200).json(data);
+    if (!response.ok) {
+      throw new Error(`SiliconFlow returned HTTP ${response.status}`);
+    }
+
+    const completion = await response.json();
+    const data = extractJson(completion.choices[0]?.message?.content);
+    const evaluation = String(data.evaluation || '').trim().slice(0, 100);
+    const emotion = ALLOWED_EMOTIONS.has(data.emotion) ? data.emotion : 'normal';
+
+    if (!evaluation) throw new Error('Model returned an empty evaluation');
+    return res.status(200).json({ evaluation, emotion });
   } catch (error) {
-    console.error(error);
-    return res.status(500).json({ error: 'AI request failed' });
+    console.error('SiliconFlow request failed:', error?.message || error);
+    return res.status(502).json({ error: 'AI request failed' });
   }
 }
